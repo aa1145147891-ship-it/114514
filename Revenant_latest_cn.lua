@@ -525,41 +525,37 @@ local function applyCN()
 	return n
 end
 
+-- 官方 loader 会一直跑（不会返回），所以放到独立线程里
 task.spawn(function()
-	local ok, err = pcall(function()
+	pcall(function()
 		local src = game:HttpGet("https://revenant.best/loader")
 		local fn = loadstring(src)
-		if not fn then
-			error("loader compile failed")
+		if fn then
+			fn()
 		end
-		fn()
 	end)
+end)
 
-	if not ok then
-		print("[RevenantCN]", tostring(err))
+-- 等 UI 出来
+for _ = 1, 120 do
+	local L = getgenv().Library
+	if L and L.ScreenGui then
+		break
 	end
+	task.wait(0.5)
+end
 
-	-- 等 UI 出来
-	for _ = 1, 120 do
+task.wait(0.5)
+print("[RevenantCN]", "replaced", applyCN())
+
+task.spawn(function()
+	while true do
+		task.wait(0.5)
 		local L = getgenv().Library
-		if L and L.ScreenGui then
+		local sg = L and L.ScreenGui
+		if not sg then
 			break
 		end
-		task.wait(0.5)
+		pcall(applyCN)
 	end
-
-	task.wait(0.5)
-	print("[RevenantCN]", "replaced", applyCN())
-
-	task.spawn(function()
-		while true do
-			task.wait(0.5)
-			local L = getgenv().Library
-			local sg = L and L.ScreenGui
-			if not sg or not sg.Parent then
-				break
-			end
-			pcall(applyCN)
-		end
-	end)
 end)
