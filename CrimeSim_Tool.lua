@@ -199,11 +199,14 @@ local S = {
 	aimCamera = false,
 	bulletTrace = false,
 	wallbang = false,
+	aimFov = 1000,
+	aimDist = 2000,
 	infJump = false,
 	playerESP = false,
 	highValue = false,
 	minValue = 600,
 	godView = false,
+	noFall = false,
 	showName = true,
 	showDist = true,
 	showValue = true,
@@ -537,7 +540,7 @@ local function hookGunFire()
 				end)
 				if okName and name == "GunFire" then
 					local a = table.pack(...)
-					local target = pickAimTarget(2000, 1000)
+					local target = pickAimTarget(S.aimDist or 2000, S.aimFov or 1000)
 					local head = target and target:FindFirstChild("Head")
 					if head then
 						local origin = a[2]
@@ -920,11 +923,20 @@ local function applyInstantPrompts(on)
 	end
 end
 
+local promptFiredAt = setmetatable({}, { __mode = "k" })
+
 -- 游戏脚本会不断把 HoldDuration 改回去（例如撬锁 2.5 秒），这里周期性地重新压成 0
 local function refreshInstantPrompts()
 	if not S.instant then
 		return
 	end
+	local now = os.clock()
+	local ch = LocalPlayer.Character
+	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+	local pos = hrp and hrp.Position
+
+	local canFire = type(fireproximityprompt) == "function" and pos ~= nil
+
 	for i = #promptWatch, 1, -1 do
 		local pr = promptWatch[i]
 		if pr.Parent then
@@ -933,6 +945,21 @@ local function refreshInstantPrompts()
 					promptHold[pr] = pr.HoldDuration
 				end
 				pr.HoldDuration = 0
+			end
+
+			-- 对身边可用的 prompt 直接触发（解决“按了没效果”的交互，比如抢车）
+			if canFire and pr.Enabled then
+				local base = pr.Parent
+				if base and not base:IsA("BasePart") then
+					base = base:FindFirstChildWhichIsA("BasePart", true)
+				end
+				if base and (base.Position - pos).Magnitude <= 11 then
+					local last = promptFiredAt[pr]
+					if not last or now - last > 0.7 then
+						promptFiredAt[pr] = now
+						pcall(fireproximityprompt, pr)
+					end
+				end
 			end
 		else
 			table.remove(promptWatch, i)
@@ -1048,7 +1075,7 @@ conns[#conns + 1] = RunService.RenderStepped:Connect(function(dt)
 	if S.aimCamera then
 		pcall(function()
 			local cam = workspace.CurrentCamera
-			local target = pickAimTarget(2000, 300)
+			local target = pickAimTarget(S.aimDist or 2000, (S.aimFov or 1000) * 0.3)
 			local head = target and target:FindFirstChild("Head")
 			if cam and head and head:IsA("BasePart") then
 				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, head.Position)
@@ -1205,6 +1232,31 @@ end })
 local tWallbang = secAim:AddToggle({ Title = "子弹穿墙（改起点）", Default = false, Callback = function(v)
 	S.wallbang = v
 end })
+local aimFovSlider = secAim:AddSlider({ Title = "锁头视野 FOV（像素，越大越容易锁）", Min = 100, Max = 2000, Step = 50, Default = 1000, Callback = function(v)
+	S.aimFov = v
+end })
+local aimDistSlider = secAim:AddSlider({ Title = "锁头距离", Min = 200, Max = 8000, Step = 100, Default = 2000, Callback = function(v)
+	S.aimDist = v
+end })
+secAim:AddSlider({
+	Title = "锁头力度（0~100，同时缩放视野和距离）",
+	Min = 0,
+	Max = 100,
+	Step = 1,
+	Default = 45,
+	Callback = function(v)
+		local fov = math.floor(100 + (v / 100) * 1900)
+		local dist = math.floor(500 + (v / 100) * 7500)
+		S.aimFov = fov
+		S.aimDist = dist
+		pcall(function()
+			aimFovSlider:Set(fov, true)
+		end)
+		pcall(function()
+			aimDistSlider:Set(dist, true)
+		end)
+	end,
+})
 
 -- ===== 功能：功能 =====
 local secFn = tabFunc:AddSection({ Title = "功能", Icon = "zap", Side = "Left" })
@@ -1305,6 +1357,32 @@ conns[#conns + 1] = UIS.InputChanged:Connect(function(input)
 		pcall(function()
 			touchDelta = Vector2.new(input.Delta.X, input.Delta.Y)
 		end)
+	end
+end)
+
+-- 界面打开时放开鼠标（否则打不开/点不到 UI）
+local uiMousePrev = nil
+conns[#conns + 1] = RunService.RenderStepped:Connect(function()
+	local ok, vis = pcall(function()
+		return win:IsVisible()
+	end)
+	if not ok then
+		return
+	end
+	if vis then
+		if not uiMousePrev then
+			uiMousePrev = { UIS.MouseBehavior, UIS.MouseIconEnabled }
+		end
+		pcall(function()
+			UIS.MouseBehavior = Enum.MouseBehavior.Default
+			UIS.MouseIconEnabled = true
+		end)
+	elseif uiMousePrev then
+		pcall(function()
+			UIS.MouseBehavior = uiMousePrev[1]
+			UIS.MouseIconEnabled = uiMousePrev[2]
+		end)
+		uiMousePrev = nil
 	end
 end)
 
